@@ -254,36 +254,57 @@ export function getTrustedClientIp(request: Request): string | null {
   return null;
 }
 
+const DOH_ENDPOINTS = [
+  "https://dns.google/resolve",
+  "https://cloudflare-dns.com/dns-query",
+];
+
 async function queryDohAnswers(
   name: string,
   type: "MX" | "A" | "AAAA"
-): Promise<{ ok: boolean; answers: { type?: number; data?: string }[] }> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
-    const res = await fetch(
-      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`,
-      {
-        headers: { Accept: "application/dns-json" },
-        signal: controller.signal,
-      }
-    );
-    clearTimeout(timer);
-    if (!res.ok) return { ok: false, answers: [] };
-    const data = (await res.json()) as {
-      Answer?: { type?: number; data?: string }[];
-    };
-    return { ok: true, answers: Array.isArray(data.Answer) ? data.Answer : [] };
-  } catch {
-    return { ok: false, answers: [] };
+): Promise<{ ok: boolean; status?: number; answers: { type?: number; data?: string }[] }> {
+  for (const endpoint of DOH_ENDPOINTS) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      const res = await fetch(
+        `${endpoint}?name=${encodeURIComponent(name)}&type=${type}`,
+        {
+          headers: { Accept: "application/dns-json" },
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        Status?: number;
+        Answer?: { type?: number; data?: string }[];
+      };
+      return {
+        ok: true,
+        status: typeof data.Status === "number" ? data.Status : undefined,
+        answers: Array.isArray(data.Answer) ? data.Answer : [],
+      };
+    } catch {
+      continue;
+    }
   }
+  return { ok: false, answers: [] };
 }
 
-async function hasValidPublicMxRecord(domain: string): Promise<boolean> {
+async function hasValidPublicMxRecord(
+  domain: string
+): Promise<"valid" | "invalid" | "unavailable"> {
   const mxRes = await queryDohAnswers(domain, "MX");
   if (!mxRes.ok) {
-    devLog("mx-check", { domain, valid: true, fallback: "doh-unavailable" });
-    return true;
+    devLog("mx-check", { domain, valid: false, reason: "doh-unavailable" });
+    return "unavailable";
+  }
+
+  // DNS Status 3 = NXDOMAIN (domain does not exist).
+  if (mxRes.status === 3) {
+    devLog("mx-check", { domain, valid: false, reason: "nxdomain" });
+    return "invalid";
   }
 
   const exchanges: string[] = [];
@@ -298,36 +319,46 @@ async function hasValidPublicMxRecord(domain: string): Promise<boolean> {
   }
 
   if (exchanges.length === 0) {
-    devLog("mx-check", { domain, valid: false });
-    return false;
+    devLog("mx-check", { domain, valid: false, reason: "no-mx" });
+    return "invalid";
   }
 
+  let anyLookupSucceeded = false;
   for (const host of exchanges.slice(0, 2)) {
     const aRes = await queryDohAnswers(host, "A");
-    if (!aRes.ok) return true;
-    const publicIps = aRes.answers
-      .filter((a) => a.type === 1)
-      .map((a) => (a.data || "").trim())
-      .filter((ip) => isValidIpSyntax(ip) && !isLocalOrPrivateIp(ip));
-    if (publicIps.length > 0) {
-      devLog("mx-check", { domain, host, valid: true });
-      return true;
+    if (aRes.ok) {
+      anyLookupSucceeded = true;
+      const publicIps = aRes.answers
+        .filter((a) => a.type === 1)
+        .map((a) => (a.data || "").trim())
+        .filter((ip) => isValidIpSyntax(ip) && !isLocalOrPrivateIp(ip));
+      if (publicIps.length > 0) {
+        devLog("mx-check", { domain, host, valid: true });
+        return "valid";
+      }
     }
 
     const aaaaRes = await queryDohAnswers(host, "AAAA");
-    if (!aaaaRes.ok) return true;
-    const publicV6 = aaaaRes.answers
-      .filter((a) => a.type === 28)
-      .map((a) => (a.data || "").trim())
-      .filter((ip) => isValidIpSyntax(ip) && !isLocalOrPrivateIp(ip));
-    if (publicV6.length > 0) {
-      devLog("mx-check", { domain, host, valid: true });
-      return true;
+    if (aaaaRes.ok) {
+      anyLookupSucceeded = true;
+      const publicV6 = aaaaRes.answers
+        .filter((a) => a.type === 28)
+        .map((a) => (a.data || "").trim())
+        .filter((ip) => isValidIpSyntax(ip) && !isLocalOrPrivateIp(ip));
+      if (publicV6.length > 0) {
+        devLog("mx-check", { domain, host, valid: true });
+        return "valid";
+      }
     }
   }
 
+  if (!anyLookupSucceeded) {
+    devLog("mx-check", { domain, valid: false, reason: "mx-host-doh-unavailable" });
+    return "unavailable";
+  }
+
   devLog("mx-check", { domain, valid: false, reason: "non-public-mx" });
-  return false;
+  return "invalid";
 }
 
 async function checkIpReputation(
@@ -494,14 +525,23 @@ export async function validateSignupRequest(
     }
   }
 
-  const hasMx = await hasValidPublicMxRecord(domain);
-  if (!hasMx) {
+  const mxStatus = await hasValidPublicMxRecord(domain);
+  if (mxStatus === "invalid") {
     devLog("rejected", { domain, check: "mx-missing" });
     return {
       allowed: false,
       status: 400,
       reason:
-        "Alamat email ini sepertinya tidak aktif atau salah ketik. Silakan periksa kembali email Anda.",
+        "Alamat email ini sepertinya tidak aktif atau domain tidak ditemukan. Silakan periksa kembali email Anda.",
+    };
+  }
+  if (mxStatus === "unavailable") {
+    devLog("rejected", { domain, check: "mx-doh-unavailable" });
+    return {
+      allowed: false,
+      status: 503,
+      reason:
+        "Layanan verifikasi domain email sedang sibuk. Silakan coba beberapa saat lagi.",
     };
   }
 
