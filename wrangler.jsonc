@@ -4,6 +4,12 @@
   "name": "skim-it",
   "compatibility_date": "2025-05-05",
   "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    {
+      "pattern": "skim.andikas.dev",
+      "custom_domain": true
+    }
+  ],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
