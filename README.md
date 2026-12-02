@@ -1,36 +1,25 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# skim.it
 
-## Getting Started
+**skim.it** is a web-based study and exam simulation platform for university students. It turns lecture modules, slides, and personal notes into structured topic summaries and randomized practice exams without repeating previously seen questions.
 
-First, run the development server:
+## How It Works
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. **Create a Subject** — Organize your courses by creating a workspace for each subject.
+2. **Upload Study Materials** — Add `PDF`, `DOCX`, `PPTX`, `MD`, or `TXT` files. Text extraction runs directly in your browser so raw files are never stored on the server.
+3. **Review Topic Summaries** — Automatically detect chapters or modules and generate concise summaries with key terms.
+4. **Take Practice Exams** — Whenever you start an exam on a subject, choose between **50 multiple-choice questions** or **5 essay questions** with an optional 90-minute timer, anti-duplication question generation, and automated AI grading.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Key Features
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Browser-Side File Parsing**: Extracts text from `PDF`, `DOCX`, `PPTX`, `MD`, and `TXT` locally in the browser (0-byte server file storage).
+- **Topic-Level Summaries**: Breaks course materials into topics and saves key points and terminology for quick review.
+- **Flexible Exam Formats**: Pick either 50 multiple-choice questions or 5 essay questions per exam session—subjects are never locked to a single format.
+- **Anti-Duplication Question Generation**: Generates fresh questions on each attempt while avoiding repeats from earlier sessions.
+- **Built-in AI or BYOK**: Use the built-in **skim.it AI** monthly quota (with an optional Pro upgrade) or connect your own API key (**Google Gemini**, **Groq**, or **OpenRouter**) in Settings.
+- **MCP Integration**: Exposes a Model Context Protocol (`/mcp`) endpoint so you can connect compatible AI clients to browse your subjects, read extracted materials, and save generated summaries or quizzes.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Architecture Overview
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Frontend & API**: Next.js (App Router), React, Tailwind CSS
+- **Database & Auth**: Supabase (PostgreSQL with Row Level Security)
+- **Deployment**: Cloudflare Workers via OpenNext
